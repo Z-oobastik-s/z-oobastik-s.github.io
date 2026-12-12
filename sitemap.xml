@@ -60,6 +60,14 @@
         <priority>0.8</priority>
     </url>
 
+    <!-- Music_Z: Zoobastiks EDM / rave library -->
+    <url>
+        <loc>https://zoobastik.me/Music_Z/</loc>
+        <lastmod>2026-12-12</lastmod>
+        <changefreq>daily</changefreq>
+        <priority>0.95</priority>
+    </url>
+
     <!-- RGB Minecraft (Zoobastiks): generator, enchant/effect IDs -->
     <url>
         <loc>https://zoobastik.me/zrgb/</loc>

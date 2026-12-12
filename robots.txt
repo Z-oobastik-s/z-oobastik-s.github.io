@@ -1,9 +1,10 @@
 User-agent: *
 Allow: /
 
-# Sitemap (корень сайта и отдельное приложение RGB Minecraft в /zrgb/)
+# Sitemap (корень, RGB Minecraft /zrgb/, Music_Z)
 Sitemap: https://zoobastik.me/sitemap.xml
 Sitemap: https://zoobastik.me/zrgb/sitemap.xml
+Sitemap: https://zoobastik.me/Music_Z/sitemap.xml
 
 # Disallow admin panel and other private areas
 Disallow: /admin
