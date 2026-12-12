@@ -373,6 +373,98 @@ router.post('/:uid/purchase', async (req, res) => {
     }
 });
 
+// PUT /api/users/:uid/progress — XP, streak, achievements, backgrounds, heatmap, client stats
+router.put('/:uid/progress', async (req, res) => {
+    try {
+        if (req.uid !== req.params.uid) {
+            return res.status(403).json({ success: false, error: 'Forbidden' });
+        }
+        const body = req.body || {};
+        const updates = [];
+        const params = { uid: req.params.uid };
+
+        if (body.playerXp !== undefined) {
+            const xp = Math.max(0, Math.min(50000000, Math.floor(Number(body.playerXp) || 0)));
+            updates.push('PlayerXp = @playerXp');
+            params.playerXp = xp;
+        }
+        if (body.streak !== undefined) {
+            const s = body.streak && typeof body.streak === 'object' ? body.streak : {};
+            updates.push('StreakJson = @streakJson');
+            params.streakJson = JSON.stringify({
+                lastDate: String(s.lastDate || '').slice(0, 32),
+                count: Math.max(0, Math.min(100000, Math.floor(Number(s.count) || 0))),
+                freezeWeekUsed: s.freezeWeekUsed ? String(s.freezeWeekUsed).slice(0, 32) : undefined
+            });
+        }
+        if (body.achievements !== undefined) {
+            const a = body.achievements && typeof body.achievements === 'object' ? body.achievements : {};
+            const unlocked = Array.isArray(a.unlocked)
+                ? a.unlocked.map(String).filter(Boolean).slice(0, 200)
+                : [];
+            updates.push('AchievementsJson = @achievementsJson');
+            params.achievementsJson = JSON.stringify({
+                unlocked,
+                selected: a.selected ? String(a.selected).slice(0, 64) : null
+            });
+        }
+        if (body.backgrounds !== undefined) {
+            const b = body.backgrounds && typeof body.backgrounds === 'object' ? body.backgrounds : {};
+            const unlocked = Array.isArray(b.unlocked)
+                ? b.unlocked.map(String).filter(Boolean).slice(0, 100)
+                : [];
+            updates.push('BackgroundsJson = @backgroundsJson');
+            params.backgroundsJson = JSON.stringify({
+                unlocked,
+                selectedDark: b.selectedDark ? String(b.selectedDark).slice(0, 64) : '',
+                selectedLight: b.selectedLight ? String(b.selectedLight).slice(0, 64) : ''
+            });
+        }
+        if (body.keyErrors !== undefined) {
+            const ke = body.keyErrors && typeof body.keyErrors === 'object' ? body.keyErrors : {};
+            const trimmed = {};
+            let n = 0;
+            for (const k of Object.keys(ke)) {
+                if (n >= 400) break;
+                const v = Math.floor(Number(ke[k]) || 0);
+                if (v > 0) {
+                    trimmed[String(k).slice(0, 8)] = Math.min(v, 1000000);
+                    n++;
+                }
+            }
+            updates.push('KeyErrorsJson = @keyErrorsJson');
+            params.keyErrorsJson = JSON.stringify(trimmed);
+        }
+        if (body.clientStats !== undefined) {
+            let stats = body.clientStats && typeof body.clientStats === 'object' ? body.clientStats : {};
+            // Cap sessions array size server-side
+            if (Array.isArray(stats.sessions) && stats.sessions.length > 100) {
+                stats = { ...stats, sessions: stats.sessions.slice(-100) };
+            }
+            const json = JSON.stringify(stats);
+            if (json.length > 400000) {
+                return res.status(400).json({ success: false, error: 'client_stats_too_large' });
+            }
+            updates.push('ClientStatsJson = @clientStatsJson');
+            params.clientStatsJson = json;
+        }
+
+        if (updates.length === 0) {
+            const user = await getUserById(req.params.uid);
+            return res.json({ success: true, user });
+        }
+
+        await query(
+            `UPDATE Users SET ${updates.join(', ')} WHERE Uid = @uid`,
+            params
+        );
+        const user = await getUserById(req.params.uid);
+        return res.json({ success: true, user });
+    } catch (err) {
+        return send500(res, err, 'Update progress error');
+    }
+});
+
 // POST /api/users/:uid/integrity-reset - сброс прогресса при срабатывании анти-накрутки (только свой uid)
 router.post('/:uid/integrity-reset', async (req, res) => {
     try {
@@ -392,7 +484,13 @@ router.post('/:uid/integrity-reset', async (req, res) => {
                 AverageAccuracy = 0,
                 CompletedLessonsCount = 0,
                 TotalErrors = 0,
-                RecentSessionsJson = '[]'
+                RecentSessionsJson = '[]',
+                PlayerXp = 0,
+                StreakJson = NULL,
+                AchievementsJson = NULL,
+                BackgroundsJson = NULL,
+                KeyErrorsJson = NULL,
+                ClientStatsJson = NULL
              WHERE Uid = @uid`,
             { uid }
         );
@@ -434,3 +532,4 @@ router.get('/:uid/lesson-purchased/:lessonId', async (req, res) => {
 });
 
 module.exports = router;
+

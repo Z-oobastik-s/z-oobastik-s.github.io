@@ -412,28 +412,77 @@ function listenToRoom(roomCode) {
     });
 }
 
-// Update player progress
-export async function updateProgress(progress) {
+// Throttled Firebase sync — writing every keystroke is too expensive
+const SYNC_INTERVAL_MS = 120;
+let _pendingProgress = null;
+let _pendingErrors = null;
+let _syncTimer = null;
+let _syncInFlight = false;
+
+function _scheduleFirebaseSync(force) {
     if (!multiplayerState.roomCode || !multiplayerState.playerId) return;
-    
-    multiplayerState.myProgress = progress;
-    
-    const playerRef = ref(database, `rooms/${multiplayerState.roomCode}/players/${multiplayerState.playerId}`);
-    await update(playerRef, {
-        progress: progress,
-        lastUpdate: serverTimestamp()
-    });
+    if (force) {
+        if (_syncTimer) {
+            clearTimeout(_syncTimer);
+            _syncTimer = null;
+        }
+        _flushFirebaseSync();
+        return;
+    }
+    if (_syncTimer) return;
+    _syncTimer = setTimeout(function () {
+        _syncTimer = null;
+        _flushFirebaseSync();
+    }, SYNC_INTERVAL_MS);
 }
 
-// Update player errors (wrong key presses)
+async function _flushFirebaseSync() {
+    if (_syncInFlight) {
+        _scheduleFirebaseSync(false);
+        return;
+    }
+    if (!multiplayerState.roomCode || !multiplayerState.playerId) return;
+    if (_pendingProgress == null && _pendingErrors == null) return;
+
+    const payload = { lastUpdate: serverTimestamp() };
+    if (_pendingProgress != null) {
+        payload.progress = _pendingProgress;
+        _pendingProgress = null;
+    }
+    if (_pendingErrors != null) {
+        payload.errors = _pendingErrors;
+        _pendingErrors = null;
+    }
+
+    _syncInFlight = true;
+    try {
+        const playerRef = ref(database, `rooms/${multiplayerState.roomCode}/players/${multiplayerState.playerId}`);
+        await update(playerRef, payload);
+    } catch (e) {
+        // ignore transient network errors; next keystroke will retry
+    } finally {
+        _syncInFlight = false;
+        if (_pendingProgress != null || _pendingErrors != null) {
+            _scheduleFirebaseSync(false);
+        }
+    }
+}
+
+// Update player progress (batched / throttled)
+export async function updateProgress(progress) {
+    if (!multiplayerState.roomCode || !multiplayerState.playerId) return;
+    multiplayerState.myProgress = progress;
+    _pendingProgress = progress;
+    // Flush immediately at 100% so opponent sees finish promptly
+    _scheduleFirebaseSync(progress >= 100);
+}
+
+// Update player errors (wrong key presses) — batched with progress
 export async function updateErrors(errors) {
     if (!multiplayerState.roomCode || !multiplayerState.playerId) return;
     multiplayerState.myErrors = errors;
-    const playerRef = ref(database, `rooms/${multiplayerState.roomCode}/players/${multiplayerState.playerId}`);
-    await update(playerRef, {
-        errors: errors,
-        lastUpdate: serverTimestamp()
-    });
+    _pendingErrors = errors;
+    _scheduleFirebaseSync(false);
 }
 
 // Used to control rematch: when a player is ready for the next match, set ready=true.
@@ -449,9 +498,17 @@ export async function setReadyForNext(ready) {
 // Mark player as finished
 export async function finishGame() {
     if (!multiplayerState.roomCode || !multiplayerState.playerId) return;
-    
+
     multiplayerState.gameEnded = true;
-    
+    // Flush any pending progress/errors before finish write
+    _pendingProgress = 100;
+    _pendingErrors = multiplayerState.myErrors || 0;
+    if (_syncTimer) {
+        clearTimeout(_syncTimer);
+        _syncTimer = null;
+    }
+    await _flushFirebaseSync();
+
     const playerRef = ref(database, `rooms/${multiplayerState.roomCode}/players/${multiplayerState.playerId}`);
     await update(playerRef, {
         finished: true,
@@ -468,7 +525,13 @@ export async function leaveRoom() {
 
     clearAutoStartTimer();
     unsubscribeRoomListener();
-    
+    if (_syncTimer) {
+        clearTimeout(_syncTimer);
+        _syncTimer = null;
+    }
+    _pendingProgress = null;
+    _pendingErrors = null;
+
     const playerRef = ref(database, `rooms/${multiplayerState.roomCode}/players/${multiplayerState.playerId}`);
     await remove(playerRef);
     
@@ -558,3 +621,4 @@ window.multiplayerModule = {
     isMultiplayerActive,
     generateRandomTextByChars
 };
+

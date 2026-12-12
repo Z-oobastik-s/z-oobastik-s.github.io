@@ -53,6 +53,11 @@ function saveUnlocked(ids) {
     try {
         localStorage.setItem(ACHIEVEMENTS_STORAGE_KEY, JSON.stringify(ids));
     } catch (e) {}
+    try {
+        if (window.progressSync && typeof window.progressSync.markDirty === 'function') {
+            window.progressSync.markDirty();
+        }
+    } catch (e) {}
 }
 
 function getSelectedId() {
@@ -62,6 +67,11 @@ function getSelectedId() {
 function setSelectedId(id) {
     if (id) localStorage.setItem(ACHIEVEMENTS_SELECTED_KEY, id);
     else localStorage.removeItem(ACHIEVEMENTS_SELECTED_KEY);
+    try {
+        if (window.progressSync && typeof window.progressSync.markDirty === 'function') {
+            window.progressSync.markDirty();
+        }
+    } catch (e) {}
 }
 
 function getStatsForCheck() {
@@ -246,3 +256,4 @@ window.achievementsModule = {
     getAchievements: function () { return ACHIEVEMENTS; },
     COINS_PER_ACHIEVEMENT: COINS_PER_ACHIEVEMENT
 };
+

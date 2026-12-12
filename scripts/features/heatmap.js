@@ -1,96 +1,121 @@
 /**
- * Keyboard Heatmap Module
- * Overlays error frequency on virtual keyboard via box-shadow inset (not background-color,
- * which would be overridden by Tailwind/existing key button styles).
+ * Keyboard heatmap — cheap CSS-variable intensity (no per-key box-shadow writes during practice).
+ * Heavy paint only on demand (results / profile).
  */
+(function (global) {
+    'use strict';
 
-(function () {
-    /**
-     * Рендерит тепловую карту на контейнере клавиатуры.
-     * @param {HTMLElement|string} container
-     * @param {Object} errorMap - { 'а': 12, 'в': 3, ... }
-     */
-    function renderHeatmap(container, errorMap) {
-        var el = typeof container === 'string' ? document.getElementById(container) : container;
-        if (!el || !errorMap) return;
+    let lastPaintSig = '';
 
-        var keys = el.querySelectorAll('[data-key]');
-        if (!keys.length) return;
-
-        var values = Object.values(errorMap).map(Number).filter(function (v) { return v > 0; });
-        if (!values.length) {
-            keys.forEach(function (btn) {
-                btn.style.removeProperty('box-shadow');
-                btn.style.removeProperty('outline');
-                btn.removeAttribute('data-heat');
-            });
-            return;
-        }
-        var maxErr = Math.max.apply(null, values);
-
-        keys.forEach(function (btn) {
-            var key = btn.getAttribute('data-key');
-            var count = errorMap[key] || (key ? errorMap[key.toLowerCase()] : 0) || 0;
-            if (key === 'space') count = errorMap[' '] || 0;
-
-            if (count > 0) {
-                var intensity = Math.min(1, count / maxErr);
-                // Красный inset box-shadow - не перебивает background, виден поверх любого фона
-                var alpha = Math.round(intensity * 0.85 * 255).toString(16).padStart(2, '0');
-                var spread = Math.round(intensity * 3);
-                btn.style.boxShadow = 'inset 0 0 8px ' + spread + 'px rgba(239,68,68,' + (intensity * 0.75).toFixed(2) + ')';
-                btn.style.outline = '1px solid rgba(239,68,68,' + (intensity * 0.5).toFixed(2) + ')';
-                btn.setAttribute('data-heat', intensity.toFixed(2));
-            } else {
-                btn.style.removeProperty('box-shadow');
-                btn.style.removeProperty('outline');
-                btn.removeAttribute('data-heat');
-            }
-        });
+    function resolveEl(container) {
+        return typeof container === 'string' ? document.getElementById(container) : container;
     }
 
-    /** Загружает карту ошибок из localStorage + текущего сеанса (_keyErrorsCache). */
+    function clearKey(btn) {
+        btn.style.removeProperty('--heat');
+        btn.classList.remove('key-heat');
+        btn.removeAttribute('data-heat');
+        // legacy cleanup
+        btn.style.removeProperty('box-shadow');
+        btn.style.removeProperty('outline');
+    }
+
+    function renderHeatmap(container, errorMap, options) {
+        const el = resolveEl(container);
+        if (!el || !errorMap) return;
+
+        // During active typing, skip expensive paint — caller should not invoke this.
+        if (options && options.skipIfPracticing && global.app && !global.app.isPaused) {
+            const mode = global.app.currentMode;
+            if (mode === 'speedtest' || mode === 'lesson' || mode === 'free' || mode === 'practice') {
+                return;
+            }
+        }
+
+        const keys = el.querySelectorAll('[data-key]');
+        if (!keys.length) return;
+
+        let maxErr = 0;
+        const entries = Object.keys(errorMap);
+        for (let i = 0; i < entries.length; i++) {
+            const v = Number(errorMap[entries[i]]) || 0;
+            if (v > maxErr) maxErr = v;
+        }
+
+        const sig = maxErr + ':' + entries.length;
+        if (sig === lastPaintSig && el.dataset.heatSig === sig) return;
+        lastPaintSig = sig;
+        el.dataset.heatSig = sig;
+
+        if (maxErr <= 0) {
+            keys.forEach(clearKey);
+            return;
+        }
+
+        for (let i = 0; i < keys.length; i++) {
+            const btn = keys[i];
+            const key = btn.getAttribute('data-key');
+            let count = 0;
+            if (key === 'space') {
+                count = Number(errorMap[' '] || errorMap.space) || 0;
+            } else if (key) {
+                count = Number(errorMap[key] || errorMap[key.toLowerCase()]) || 0;
+            }
+
+            if (count > 0) {
+                const intensity = Math.min(1, count / maxErr);
+                btn.style.setProperty('--heat', intensity.toFixed(3));
+                btn.classList.add('key-heat');
+                btn.setAttribute('data-heat', intensity.toFixed(2));
+            } else {
+                clearKey(btn);
+            }
+        }
+    }
+
     function getErrorMap() {
-        var base = {};
-        try {
-            var stored = localStorage.getItem('zoob_key_errors');
-            if (stored) base = JSON.parse(stored);
-        } catch (_e) {}
-        if (typeof _keyErrorsCache !== 'undefined') {
-            for (var k in _keyErrorsCache) {
-                base[k] = (base[k] || 0) + _keyErrorsCache[k];
+        let base = {};
+        if (global.zoobCore?.storage) {
+            base = global.zoobCore.storage.getJSON('zoob_key_errors', {}) || {};
+        } else {
+            try {
+                const stored = localStorage.getItem('zoob_key_errors');
+                base = stored ? JSON.parse(stored) : {};
+            } catch {
+                base = {};
+            }
+        }
+
+        const cache = global._keyErrorsCache;
+        if (cache && typeof cache === 'object') {
+            for (const k of Object.keys(cache)) {
+                base[k] = (base[k] || 0) + cache[k];
             }
         }
         return base;
     }
 
-    /** Сбрасывает тепловую карту. */
     function clearHeatmap(container) {
-        var el = typeof container === 'string' ? document.getElementById(container) : container;
+        const el = resolveEl(container);
         if (!el) return;
-        el.querySelectorAll('[data-key]').forEach(function (btn) {
-            btn.style.removeProperty('box-shadow');
-            btn.style.removeProperty('outline');
-            btn.removeAttribute('data-heat');
-        });
+        lastPaintSig = '';
+        delete el.dataset.heatSig;
+        el.querySelectorAll('[data-key]').forEach(clearKey);
     }
 
-    /**
-     * Топ-N самых проблемных клавиш.
-     */
-    function getTopErrors(errorMap, n) {
-        n = n || 5;
-        return Object.keys(errorMap)
-            .filter(function (k) { return errorMap[k] > 0; })
-            .map(function (k) { return { key: k, count: errorMap[k] }; })
-            .sort(function (a, b) { return b.count - a.count; })
+    function getTopErrors(errorMap, n = 5) {
+        return Object.keys(errorMap || {})
+            .filter((k) => errorMap[k] > 0)
+            .map((k) => ({ key: k, count: errorMap[k] }))
+            .sort((a, b) => b.count - a.count)
             .slice(0, n);
     }
 
-    window.heatmapModule = {
-        renderHeatmap: renderHeatmap,
-        clearHeatmap: clearHeatmap,
-        getErrorMap: getErrorMap,
-        getTopErrors: getTopErrors
+    global.heatmapModule = {
+        renderHeatmap,
+        clearHeatmap,
+        getErrorMap,
+        getTopErrors
     };
-})();
+})(typeof window !== 'undefined' ? window : globalThis);
+

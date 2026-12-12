@@ -5036,21 +5036,54 @@ Read
             to { transform: rotate(360deg); }
         }
 
-        /* Key highlight */
+        /* Key highlight — cheap paints (no perpetual pulse during practice) */
         .key-active {
             background: var(--primary) !important;
-            transform: scale(0.95);
-            box-shadow: 0 0 20px rgba(0, 188, 212, 0.5);
+            box-shadow: none;
         }
-        
-        /* Static highlight - показывает какую клавишу нажать */
+
+        /* Static highlight - target key (no infinite animation = no constant composite) */
         .key-static-highlight {
             background: var(--warning) !important;
             color: #000 !important;
-            box-shadow: 0 0 30px rgba(255, 193, 7, 0.6);
-            animation: pulse 1.5s ease-in-out infinite;
+            box-shadow: 0 0 12px rgba(255, 193, 7, 0.45);
         }
-        
+
+        /* Heat intensity via CSS var (set by heatmap module) — one compositor path */
+        #keyboardContainer .key-btn.key-heat {
+            box-shadow: inset 0 0 0 2px rgba(239, 68, 68, calc(var(--heat, 0) * 0.65));
+            background-color: rgba(239, 68, 68, calc(var(--heat, 0) * 0.22));
+        }
+
+        /* During typing: kill expensive keyboard effects */
+        body.practice-hot #keyboardContainer .key-btn.key-heat {
+            box-shadow: none;
+            background-color: inherit;
+        }
+        body.speedtest-hot #keyboardContainer {
+            contain: strict;
+            content-visibility: auto;
+        }
+
+        /* Transform-scrolled text track */
+        #textDisplay.text-display-perf {
+            overflow: hidden !important;
+            contain: layout style paint;
+        }
+        #textDisplay .text-track {
+            display: flex;
+            align-items: center;
+            will-change: transform;
+            transform: translate3d(0, 0, 0);
+            backface-visibility: hidden;
+        }
+        #textDisplay.text-shake {
+            animation: shake 0.28s linear;
+        }
+        #textDisplay.text-shake {
+            animation-fill-mode: none;
+        }
+
         @keyframes pulse {
             0%, 100% { transform: scale(1); }
             50% { transform: scale(1.05); }
@@ -8599,13 +8632,12 @@ Read
         else requestAnimationFrame(function(){ requestAnimationFrame(show); });
       })();
     </script>
+    <!-- Critical path only: heavy data (lessons/shop/themed/speed lexicon) loads on demand -->
     <script src="assets/js/portal-transition.min.js" defer></script>
+    <script src="assets/js/core/runtime.min.js" defer></script>
     <script src="assets/js/api-config.min.js" defer></script>
-    <!-- shop/lessons: source (правило деплоя - правки видны без лишней сборки) -->
-    <script src="scripts/lessons-data.js" defer></script>
-    <script src="assets/js/themed-texts.min.js" defer></script>
-    <script src="scripts/shop-data.js" defer></script>
-    <script src="assets/js/lesson-missions.min.js" defer></script>
+    <script src="assets/js/typing/engine.min.js" defer></script>
+    <script src="assets/js/typing/renderer.min.js" defer></script>
     <script src="assets/js/lesson-progression.min.js" defer></script>
     <script src="assets/js/keyboard.min.js" defer></script>
     <script src="assets/js/stats.min.js" defer></script>
@@ -8614,17 +8646,24 @@ Read
     <script src="assets/js/collectible-cards.min.js" defer></script>
     <script src="assets/js/guest-promised-coins.min.js" defer></script>
     <script type="module" src="assets/js/auth.min.js"></script>
-    <!-- UI data modules (extracted from main.js; load before main) -->
+    <script src="assets/js/progress-sync.min.js" defer></script>
     <script src="assets/js/ui/translations.min.js" defer></script>
     <script src="assets/js/ui/backgrounds.min.js" defer></script>
-    <!-- График/heatmap нужны с первого урока - иначе при быстром старте модули ещё не успеют подгрузиться -->
     <script src="assets/js/features/wpm-chart.min.js" defer></script>
     <script src="assets/js/features/heatmap.min.js" defer></script>
-    <!-- Extra RU lexicon for speed test - before main so merge sees window.__zoobSpeedTestWords -->
-    <script src="assets/js/speed-test-words.min.js" defer></script>
     <script src="assets/js/main.min.js" defer></script>
     <script>
         (function(){
+            // Heavy packs: not on first paint. Source paths for lessons/shop (deploy rule).
+            var GROUPS = {
+                lessons: [
+                    'scripts/lessons-data.js',
+                    'assets/js/lesson-missions.min.js'
+                ],
+                shop: ['scripts/shop-data.js'],
+                themed: ['assets/js/themed-texts.min.js'],
+                speedExtra: ['assets/js/speed-test-words.min.js']
+            };
             var DEFERRED = [
                 'assets/js/features/daily-challenge.min.js',
                 'assets/js/features/bot-battle.min.js',
@@ -8635,10 +8674,13 @@ Read
                 'assets/js/multiplayer.min.js',
                 'assets/js/visitor-stats.min.js'
             ];
+            var injected = Object.create(null);
+            var groupPromises = Object.create(null);
             var loadPromise = null;
 
             function inject(src, asModule) {
-                return new Promise(function(resolve) {
+                if (injected[src]) return injected[src];
+                injected[src] = new Promise(function(resolve) {
                     if (document.querySelector('script[data-zoob-src="' + src + '"]')) {
                         resolve();
                         return;
@@ -8646,12 +8688,23 @@ Read
                     var s = document.createElement('script');
                     s.setAttribute('data-zoob-src', src);
                     if (asModule) s.type = 'module';
-                    s.src = src;
+                    s.src = src + (src.indexOf('?') >= 0 ? '&' : '?') + 'v=190';
                     s.onload = function() { resolve(); };
                     s.onerror = function() { resolve(); };
                     document.body.appendChild(s);
                 });
+                return injected[src];
             }
+
+            window.__zoobEnsureScripts = function(groupNames) {
+                var list = Array.isArray(groupNames) ? groupNames : [groupNames];
+                return Promise.all(list.map(function(name) {
+                    if (groupPromises[name]) return groupPromises[name];
+                    var files = GROUPS[name] || [];
+                    groupPromises[name] = Promise.all(files.map(function(src) { return inject(src, false); }));
+                    return groupPromises[name];
+                }));
+            };
 
             window.__zoobLoadDeferredScripts = function() {
                 if (loadPromise) return loadPromise;
@@ -8663,9 +8716,28 @@ Read
             };
 
             function schedule() {
-                var run = function() { window.__zoobLoadDeferredScripts(); };
-                if (window.requestIdleCallback) requestIdleCallback(run, { timeout: 1200 });
-                else setTimeout(run, 400);
+                var run = function() {
+                    window.__zoobLoadDeferredScripts();
+                    // Prefetch lesson catalog in idle so progress totals + first open are snappy
+                    window.__zoobEnsureScripts(['lessons']).then(function() {
+                        try {
+                            if (window.statsModule) {
+                                if (typeof window.statsModule.invalidateLessonsCache === 'function') {
+                                    window.statsModule.invalidateLessonsCache();
+                                }
+                                if (typeof window.statsModule.updateDisplay === 'function') {
+                                    window.statsModule.updateDisplay();
+                                }
+                            }
+                        } catch (e) {}
+                    });
+                    // Warm shop data after a bit more idle time
+                    var warmShop = function() { window.__zoobEnsureScripts(['shop']); };
+                    if (window.requestIdleCallback) requestIdleCallback(warmShop, { timeout: 4000 });
+                    else setTimeout(warmShop, 2500);
+                };
+                if (window.requestIdleCallback) requestIdleCallback(run, { timeout: 1500 });
+                else setTimeout(run, 500);
             }
             if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', schedule);
             else schedule();
@@ -8673,3 +8745,4 @@ Read
     </script>
 </body>
 </html>
+

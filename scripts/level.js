@@ -157,6 +157,11 @@ function setPlayerXP(totalXP) {
     try {
         localStorage.setItem(PLAYER_XP_KEY, String(Math.max(0, Math.floor(totalXP))));
     } catch (e) {}
+    try {
+        if (window.progressSync && typeof window.progressSync.markDirty === 'function') {
+            window.progressSync.markDirty();
+        }
+    } catch (e) {}
 }
 
 function getMaxTierLevel() {
@@ -233,3 +238,4 @@ window.levelModule = {
     getLevelUpBonusCoins: getLevelUpBonusCoins,
     bonusCoinsForReachedLevel: bonusCoinsForReachedLevel
 };
+

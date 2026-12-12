@@ -115,6 +115,11 @@ function updateStreak() {
     try {
         localStorage.setItem(STREAK_KEY, JSON.stringify(data));
     } catch (_) {}
+    try {
+        if (window.progressSync && typeof window.progressSync.markDirty === 'function') {
+            window.progressSync.markDirty();
+        }
+    } catch (_) {}
 }
 
 // DOM Cache - кэшируем часто используемые элементы
@@ -224,6 +229,11 @@ function _flushKeyErrors() {
         localStorage.setItem('zoob_key_errors', JSON.stringify(base));
     } catch (_e) {}
     _keyErrorsCache = {};
+    try {
+        if (window.progressSync && typeof window.progressSync.markDirty === 'function') {
+            window.progressSync.markDirty();
+        }
+    } catch (_e2) {}
 }
 
 /**
@@ -264,6 +274,11 @@ function _decayKeyErrorsIfPerfect(accuracy, errors) {
         }
         if (changed) {
             localStorage.setItem('zoob_key_errors', JSON.stringify(base));
+            try {
+                if (window.progressSync && typeof window.progressSync.markDirty === 'function') {
+                    window.progressSync.markDirty();
+                }
+            } catch (_e2) {}
         }
     } catch (_e) {}
 }
@@ -1161,6 +1176,11 @@ function setUnlockedBackgroundIds(ids) {
     try {
         localStorage.setItem(BG_STORAGE_UNLOCKED, JSON.stringify(ids));
     } catch (e) {}
+    try {
+        if (window.progressSync && typeof window.progressSync.markDirty === 'function') {
+            window.progressSync.markDirty();
+        }
+    } catch (e) {}
 }
 
 function getSelectedBackgroundId(theme) {
@@ -1177,6 +1197,11 @@ function setSelectedBackgroundId(theme, id) {
     var key = theme === 'dark' ? BG_STORAGE_SELECTED_DARK : BG_STORAGE_SELECTED_LIGHT;
     try {
         localStorage.setItem(key, id || '');
+    } catch (e) {}
+    try {
+        if (window.progressSync && typeof window.progressSync.markDirty === 'function') {
+            window.progressSync.markDirty();
+        }
     } catch (e) {}
 }
 
@@ -1205,6 +1230,7 @@ function applyBackgroundToPage() {
         if (preview) preview.style.backgroundImage = "url('" + bg.path + "')";
     }
 }
+window.applyBackgroundToPage = applyBackgroundToPage;
 
 /** Прогреть URL в кэше изображений (смена темы без «подвисания» на декоде). */
 function warmImageUrls(urls, done) {
@@ -2306,14 +2332,25 @@ function showHome() {
 
 function showLessons() {
     playMenuClickSound();
-    hideAllScreens();
-    const lessonsScreen = DOM.get('lessonsScreen');
-    if (lessonsScreen) lessonsScreen.classList.remove('hidden');
-    app.currentMode = 'lessons';
-    syncSelectedLessonLangWithSite();
-    refreshLessonLangButtonStyles();
-    loadLessons();
-    toggleFooter(false); // Скрываем футер в разделе уроков
+    var open = function () {
+        hideAllScreens();
+        const lessonsScreen = DOM.get('lessonsScreen');
+        if (lessonsScreen) lessonsScreen.classList.remove('hidden');
+        app.currentMode = 'lessons';
+        syncSelectedLessonLangWithSite();
+        refreshLessonLangButtonStyles();
+        loadLessons();
+        toggleFooter(false); // Скрываем футер в разделе уроков
+    };
+    if (typeof LESSONS_DATA !== 'undefined') {
+        open();
+        return;
+    }
+    if (typeof window.__zoobEnsureScripts === 'function') {
+        window.__zoobEnsureScripts(['lessons']).then(open);
+        return;
+    }
+    open();
 }
 
 const FREE_MODE_THEME_KEY = 'zoobastiks_free_mode_theme';
@@ -2323,6 +2360,10 @@ const FREE_MODE_LENGTH_KEY = 'zoobastiks_free_mode_len';
 // Show free mode modal
 function showFreeMode() {
     playMenuClickSound();
+    // Warm themed texts pack (not on critical first paint)
+    if (typeof window.__zoobEnsureScripts === 'function') {
+        window.__zoobEnsureScripts(['themed']);
+    }
     const modal = DOM.get('freeModeModal');
     const textInput = DOM.get('freeModeTextInput');
     const themeSelect = DOM.get('freeModeThemeSelect');
@@ -2470,34 +2511,45 @@ function loadGeneratedFreeModeText() {
 
 // Load a random text from the selected theme into free mode textarea (склеиваем фрагменты до целевой длины)
 function loadThemedText() {
-    var themes = window.THEMED_TEXTS;
-    if (!themes) return;
-    var lang = getThemedTextsLangKey();
-    var data = themes[lang];
-    if (!data) return;
-    var select = DOM.get('freeModeThemeSelect');
-    var themeId = select ? select.value : 'motivation';
-    var theme = data[themeId];
-    if (!theme || !theme.texts || theme.texts.length === 0) return;
-    var lenTarget = getFreeModeTargetLength();
-    var parts = [];
-    var acc = '';
-    var guard = 0;
-    while (acc.length < lenTarget && guard < 120) {
-        guard++;
-        var piece = theme.texts[Math.floor(Math.random() * theme.texts.length)];
-        parts.push(piece);
-        acc = parts.join(' ');
+    var fill = function () {
+        var themes = window.THEMED_TEXTS;
+        if (!themes) return;
+        var lang = getThemedTextsLangKey();
+        var data = themes[lang];
+        if (!data) return;
+        var select = DOM.get('freeModeThemeSelect');
+        var themeId = select ? select.value : 'motivation';
+        var theme = data[themeId];
+        if (!theme || !theme.texts || theme.texts.length === 0) return;
+        var lenTarget = getFreeModeTargetLength();
+        var parts = [];
+        var acc = '';
+        var guard = 0;
+        while (acc.length < lenTarget && guard < 120) {
+            guard++;
+            var piece = theme.texts[Math.floor(Math.random() * theme.texts.length)];
+            parts.push(piece);
+            acc = parts.join(' ');
+        }
+        var text = acc.length >= lenTarget ? acc : acc + ' ' + theme.texts[0];
+        if (text.length > lenTarget + 80) text = text.slice(0, lenTarget + 40).replace(/\s+\S*$/, '').trim();
+        var textInput = DOM.get('freeModeTextInput');
+        if (textInput) {
+            textInput.value = text;
+            updateFreeModeCharCount();
+            textInput.focus();
+        }
+        saveFreeModeTheme();
+    };
+    if (window.THEMED_TEXTS) {
+        fill();
+        return;
     }
-    var text = acc.length >= lenTarget ? acc : acc + ' ' + theme.texts[0];
-    if (text.length > lenTarget + 80) text = text.slice(0, lenTarget + 40).replace(/\s+\S*$/, '').trim();
-    var textInput = DOM.get('freeModeTextInput');
-    if (textInput) {
-        textInput.value = text;
-        updateFreeModeCharCount();
-        textInput.focus();
+    if (typeof window.__zoobEnsureScripts === 'function') {
+        window.__zoobEnsureScripts(['themed']).then(fill);
+        return;
     }
-    saveFreeModeTheme();
+    fill();
 }
 
 // Start free mode practice
@@ -2527,36 +2579,64 @@ function startFreeModePractice() {
 
 function showSpeedTest() {
     playMenuClickSound();
-    const words = speedTestWords[app.currentLayout];
-    
-    // Если слов нет для текущей раскладки, используем английские
-    if (!words || words.length === 0) {
-        console.warn(`No speed test words for layout: ${app.currentLayout}, using English`);
-        const fallbackWords = speedTestWords['en'] || [];
-        const pool = shuffleArray(fallbackWords);
-        const testWords = [];
-        while (testWords.length < 100 && pool.length > 0) {
-            testWords.push(pool.pop());
-            if (pool.length === 0 && testWords.length < 100) {
-                // Перемешиваем снова, если нужно добрать до 100 слов
-                pool.push(...shuffleArray(fallbackWords));
+    var run = function () {
+        // Re-merge optional lexicon if it arrived after boot
+        try {
+            if (window.__zoobSpeedTestWords && window.__zoobSpeedTestWords.ru && speedTestWords.ru) {
+                var seen = Object.create(null);
+                var merged = [];
+                function addAll(arr) {
+                    if (!arr) return;
+                    for (var i = 0; i < arr.length; i++) {
+                        var w = arr[i];
+                        if (w == null || w === '') continue;
+                        var k = String(w).toLowerCase().trim();
+                        if (!k || seen[k]) continue;
+                        seen[k] = 1;
+                        merged.push(w);
+                    }
+                }
+                addAll(speedTestWords.ru);
+                addAll(window.__zoobSpeedTestWords.ru);
+                if (merged.length > speedTestWords.ru.length) speedTestWords.ru = merged;
             }
+        } catch (_e) {}
+
+        const words = speedTestWords[app.currentLayout];
+
+        // Если слов нет для текущей раскладки, используем английские
+        if (!words || words.length === 0) {
+            console.warn(`No speed test words for layout: ${app.currentLayout}, using English`);
+            const fallbackWords = speedTestWords['en'] || [];
+            const pool = shuffleArray(fallbackWords);
+            const testWords = [];
+            while (testWords.length < 100 && pool.length > 0) {
+                testWords.push(pool.pop());
+                if (pool.length === 0 && testWords.length < 100) {
+                    pool.push(...shuffleArray(fallbackWords));
+                }
+            }
+            startPractice(testWords.join(' '), 'speedtest');
+            return;
         }
+
+        const testWords = [];
+        let pool = shuffleArray(words);
+
+        while (testWords.length < 100) {
+            if (pool.length === 0) {
+                pool = shuffleArray(words);
+            }
+            testWords.push(pool.pop());
+        }
+
         startPractice(testWords.join(' '), 'speedtest');
-        return;
+    };
+    if (typeof window.__zoobEnsureScripts === 'function') {
+        window.__zoobEnsureScripts(['speedExtra']).then(run);
+    } else {
+        run();
     }
-    
-    const testWords = [];
-    let pool = shuffleArray(words);
-    
-    while (testWords.length < 100) {
-        if (pool.length === 0) {
-            pool = shuffleArray(words);
-        }
-        testWords.push(pool.pop());
-    }
-    
-    startPractice(testWords.join(' '), 'speedtest');
 }
 
 function homeMascotGreetingKeys() {
@@ -4517,6 +4597,9 @@ function startPractice(text, mode, lesson = null) {
         }
     }
     
+    if (window.typingRenderer && typeof window.typingRenderer.reset === 'function') {
+        window.typingRenderer.reset();
+    }
     renderText();
     updateStats();
     updateCheckpointHintLine();
@@ -4525,16 +4608,16 @@ function startPractice(text, mode, lesson = null) {
         showToast(trReplace('replayModeBanner', { s: String(app._replayTimeLimitSec || 60) }), 'info', '⏱');
     }
 
-    // Накладываем heatmap ошибок на клавиатуру
+    // Heatmap during active typing causes heavy paint (box-shadow × keys).
+    // Clear any previous heat; paint heatmap only on results / profile.
     if (window.heatmapModule) {
-        setTimeout(function () {
-            var kbEl = document.getElementById('keyboardContainer');
-            if (kbEl) {
-                window.heatmapModule.renderHeatmap(kbEl, window.heatmapModule.getErrorMap());
-            }
-        }, 200);
+        var kbEl0 = document.getElementById('keyboardContainer');
+        if (kbEl0) window.heatmapModule.clearHeatmap(kbEl0);
     }
-    
+    document.body.classList.add('practice-hot');
+    if (mode === 'speedtest') document.body.classList.add('speedtest-hot');
+    else document.body.classList.remove('speedtest-hot');
+
     if (mode === 'speedtest') {
         startSpeedTestTimer();
     } else {
@@ -4545,11 +4628,18 @@ function startPractice(text, mode, lesson = null) {
     setTimeout(function () { document.body.focus(); }, 0);
 }
 
-// Render text display - reuses existing span nodes to avoid per-keypress DOM create/destroy.
-function renderText() {
-    const display = DOM.get('textDisplay');
-    if (!display) return;
+// Typing engine (modern state machine) — lazy bind to `app`
+let typingEngine = null;
+function getTypingEngine() {
+    if (typingEngine) return typingEngine;
+    if (typeof createTypingEngine === 'function') {
+        typingEngine = createTypingEngine(app);
+    }
+    return typingEngine;
+}
 
+// Render text display — incremental modern renderer when available
+function renderText() {
     // Safety: restore text if it got cleared unexpectedly.
     if (typeof app.currentText !== 'string' || app.currentText.length === 0) {
         const lesson = app.currentLesson;
@@ -4566,153 +4656,66 @@ function renderText() {
         }
     }
 
-    const WINDOW_SIZE = 60;
-    const TYPED_VISIBLE = 10;
-
-    const startPos = Math.max(0, app.currentPosition - TYPED_VISIBLE);
-    const endPos = Math.min(app.currentText.length, startPos + WINDOW_SIZE);
-    const windowLen = endPos - startPos;
-
-    if (windowLen === 0) { display.innerHTML = ''; return; }
-
-    // Adjust child count WITHOUT clearing innerHTML - reuse existing spans.
-    while (display.childElementCount > windowLen) display.removeChild(display.lastChild);
-    if (display.childElementCount < windowLen) {
-        const frag = document.createDocumentFragment();
-        for (let i = display.childElementCount; i < windowLen; i++) frag.appendChild(document.createElement('span'));
-        display.appendChild(frag);
-    }
-
-    const children = display.children;
-
-    for (let i = 0; i < windowLen; i++) {
-        const charIdx = startPos + i;
-        const char = app.currentText[charIdx];
-        const span = children[i];
-
-        let newClass;
-        if (charIdx < app.currentPosition) {
-            newClass = 'char-typed';
-            const dist = app.currentPosition - charIdx;
-            const opacity = Math.max(0.2, 1 - (dist / TYPED_VISIBLE));
-            // cssText batches two property writes into one style recalc.
-            span.style.cssText = 'opacity:' + opacity + ';font-size:0.9em';
-        } else {
-            if (span.style.cssText) span.style.cssText = '';
-            newClass = charIdx === app.currentPosition ? 'char-current' : 'char-future';
-        }
-
-        if (span.className !== newClass) span.className = newClass;
-
-        // Use \u00A0 for space to avoid innerHTML (avoids HTML parser call).
-        const content = char === ' ' ? '\u00A0' : char;
-        if (span.textContent !== content) span.textContent = content;
-    }
-
-    // Direct O(1) index access - no querySelector('.char-current') needed.
-    const cursorSpan = children[app.currentPosition - startPos];
-    if (cursorSpan) {
-        // 'instant' eliminates competing smooth-scroll animations during fast typing.
-        cursorSpan.scrollIntoView({ behavior: 'instant', block: 'nearest', inline: 'center' });
-    }
-
-    if (app.currentPosition < app.currentText.length) {
-        window.keyboardModule.highlightStatic(app.currentText[app.currentPosition]);
-    }
-}
-
-// Handle key press - ОПТИМИЗИРОВАНА
-function handleKeyPress(e) {
-    if (isModalVisible('resultsModal')) return;
-    // Разрешаем ввод во всех режимах практики
-    const validModes = ['practice', 'speedtest', 'lesson', 'free', 'adaptive', 'replay-errors'];
-    if (!validModes.includes(app.currentMode) || app.isPaused) return;
-    
-    // Ignore special keys; allow Enter only when the expected character is '\n'
-    const expectedChar = app.currentText[app.currentPosition];
-    if (e.key.length > 1 && e.key !== 'Backspace' && !(e.key === 'Enter' && expectedChar === '\n')) return;
-    
-    e.preventDefault();
-    
-    if (e.key === 'Backspace') {
-        if (app.currentPosition > 0) {
-            app.currentPosition--;
-            // Remove last character from typed text
-            if (app.typedText) {
-                app.typedText = app.typedText.slice(0, -1);
-            }
-            renderText();
-            updateStats(); // Throttled
-        }
+    if (window.typingRenderer && typeof window.typingRenderer.render === 'function') {
+        window.typingRenderer.render(app, function (id) { return DOM.get(id); });
+        window.typingRenderer.highlightNextKey(app);
         return;
     }
-    
-    // НОВАЯ ЛОГИКА: Блокируем неправильный ввод
-    if (e.key !== expectedChar) {
-        // Неправильный символ - играем звук ошибки и НЕ двигаемся дальше
+
+    // Fallback (should not run once typing/renderer.js is loaded)
+    const display = DOM.get('textDisplay');
+    if (!display) return;
+    display.textContent = app.currentText.slice(
+        Math.max(0, app.currentPosition - 10),
+        app.currentPosition + 50
+    );
+}
+
+// Handle key press — thin UI shell over typing engine
+function handleKeyPress(e) {
+    if (isModalVisible('resultsModal')) return;
+    const engine = getTypingEngine();
+    if (!engine || !engine.isValidMode(app.currentMode) || app.isPaused) return;
+
+    const expectedChar = app.currentText[app.currentPosition];
+    if (e.key.length > 1 && e.key !== 'Backspace' && !(e.key === 'Enter' && expectedChar === '\n')) return;
+
+    e.preventDefault();
+    const result = engine.onKey(e.key);
+
+    if (result.type === 'ignored') return;
+
+    if (result.type === 'backspace') {
+        renderText();
+        updateStats();
+        return;
+    }
+
+    if (result.type === 'error') {
         playSound('error');
-        app.errors++;
-        // Per-key error tracking - in-memory, flush при finishPractice
-        var _ec = app.currentText[app.currentPosition];
-        var _p = app.currentPosition;
-        var _t = app.currentText;
-        /* Одна позиция = один символ ожидания (включая пробел) */
-        if (typeof _ec === 'string' && _ec.length === 1) {
-            _keyErrorsCache[_ec] = (_keyErrorsCache[_ec] || 0) + 1;
-            if (!app._sessionKeyErrors) app._sessionKeyErrors = {};
-            app._sessionKeyErrors[_ec] = (app._sessionKeyErrors[_ec] || 0) + 1;
-        }
-        if (_p > 0 && _t[_p - 1] === ' ') {
-            app._errorsAfterSpaceCount = (app._errorsAfterSpaceCount || 0) + 1;
-        }
-        if (_p > 0 && _t.length) {
-            var pair = _t[_p - 1] + (_t[_p] || '');
-            if (pair.length >= 2) {
-                app._errorPairCounts = app._errorPairCounts || {};
-                app._errorPairCounts[pair] = (app._errorPairCounts[pair] || 0) + 1;
-            }
-        }
-        var sn = _t.slice(Math.max(0, _p - 4), Math.min(_t.length, _p + 7)).replace(/\s+/g, ' ').trim();
-        if (sn.length >= 2) {
-            app._errorSnippetList = app._errorSnippetList || [];
-            app._errorSnippetList.push(sn);
-        }
         highlightError();
         return;
     }
-    
-    // Если дошли сюда - символ правильный
+
+    // correct
     playSound('correct');
-    window.keyboardModule.highlight(e.key);
-    
-    app.currentPosition++;
-    
-    // Store typed text for comparison
-    if (!app.typedText) app.typedText = '';
-    app.typedText += e.key;
-    
-    renderText(); // Оптимизирован с DocumentFragment
-    updateStats(); // Throttled - не обновляет DOM при каждом нажатии
+    if (window.keyboardModule) window.keyboardModule.highlight(result.char);
+    renderText();
+    updateStats();
     maybeTriggerTypingCheckpoint();
     updateCheckpointHintLine();
-    
-    // Check if finished
-    if (app.currentPosition >= app.currentText.length) {
-        finishPractice();
-    }
+    if (result.finished) finishPractice();
 }
 
-// Подсветка ошибки (мигание) - ОПТИМИЗИРОВАНА
+// Подсветка ошибки — class toggle, no inline style thrash
 function highlightError() {
+    if (app.currentMode === 'speedtest') return; // skip shake during speed test
     const display = DOM.get('textDisplay');
     if (!display) return;
-    
-    display.style.animation = 'shake 0.3s';
-    setTimeout(() => {
-        if (display) {
-            display.style.animation = '';
-        }
-    }, 300);
+    display.classList.remove('text-shake');
+    // force reflow for restart — only on errors (rare vs correct keys)
+    void display.offsetWidth;
+    display.classList.add('text-shake');
 }
 
 // Update stats during practice - ОПТИМИЗИРОВАННАЯ с кэшированием DOM
@@ -4761,8 +4764,7 @@ const updateStats = throttle(function() {
     if (progressBar.style.width !== progressWidth) {
         progressBar.style.width = progressWidth;
     }
-
-    updateCheckpointHintLine();
+    // checkpoint hint updates on correct keystrokes (not here — avoid duplicate DOM work)
 }, 100); // Throttle to max 10 updates per second
 
 // Stats timer for regular lessons - ОПТИМИЗИРОВАН с requestAnimationFrame
@@ -4817,66 +4819,39 @@ function startStatsTimer() {
 function startSpeedTestTimer() {
     if (app.timerInterval) {
         clearInterval(app.timerInterval);
+        app.timerInterval = null;
     }
     if (app.animationFrameId) {
         cancelAnimationFrame(app.animationFrameId);
+        app.animationFrameId = null;
     }
-    
-    // Сохраняем начальное время и продолжительность
+
     app.speedTestStartTime = Date.now();
     app.speedTestEndTime = app.speedTestStartTime + (app.speedTestDuration * 1000);
-    
-    // Показываем начальное время
+
     const timeEl = DOM.get('currentTime');
-    if (timeEl) {
-        const mins = Math.floor(app.speedTestDuration / 60);
-        const secs = app.speedTestDuration % 60;
-        timeEl.textContent = `${mins}:${secs.toString().padStart(2, '0')}`;
+    let lastRemaining = -1;
+    function paintTime(remaining) {
+        if (!timeEl || remaining === lastRemaining) return;
+        lastRemaining = remaining;
+        const mins = Math.floor(remaining / 60);
+        const secs = remaining % 60;
+        timeEl.textContent = mins + ':' + String(secs).padStart(2, '0');
     }
-    
-    const update = (currentTime) => {
-        if (app.isPaused) {
-            app.animationFrameId = requestAnimationFrame(update);
-            return;
-        }
-        
-        const now = Date.now();
-        const remaining = Math.max(0, Math.ceil((app.speedTestEndTime - now) / 1000));
-        
+    paintTime(app.speedTestDuration);
+
+    // Interval instead of per-frame rAF — speed/accuracy already via throttled updateStats
+    app.timerInterval = setInterval(function () {
+        if (app.isPaused) return;
+        const remaining = Math.max(0, Math.ceil((app.speedTestEndTime - Date.now()) / 1000));
         if (remaining <= 0) {
-            if (app.animationFrameId) {
-                cancelAnimationFrame(app.animationFrameId);
-                app.animationFrameId = null;
-            }
+            clearInterval(app.timerInterval);
+            app.timerInterval = null;
             finishPractice();
             return;
         }
-        
-        const timeEl = DOM.get('currentTime');
-        const speedEl = DOM.get('currentSpeed');
-        
-        if (timeEl) {
-            const mins = Math.floor(remaining / 60);
-            const secs = remaining % 60;
-            const timeStr = `${mins}:${secs.toString().padStart(2, '0')}`;
-            if (timeEl.textContent !== timeStr) {
-                timeEl.textContent = timeStr;
-            }
-        }
-        
-        if (speedEl) {
-            const elapsed = (now - app.speedTestStartTime) / 1000;
-            const minutes = elapsed / 60;
-            const speed = minutes > 0 ? Math.round(app.currentPosition / minutes) : 0;
-            if (speedEl.textContent !== String(speed)) {
-                speedEl.textContent = speed;
-            }
-        }
-        
-        app.animationFrameId = requestAnimationFrame(update);
-    };
-    
-    app.animationFrameId = requestAnimationFrame(update);
+        paintTime(remaining);
+    }, 250);
 }
 
 // Toggle pause
@@ -4960,6 +4935,7 @@ function restartPractice() {
 
 // Exit practice - ОПТИМИЗИРОВАНА
 function exitPractice() {
+    document.body.classList.remove('practice-hot', 'speedtest-hot');
     var pmb = document.getElementById('practiceMissionBar');
     if (pmb) pmb.classList.add('hidden');
     // Сбрасываем паузу при выходе
@@ -5176,6 +5152,7 @@ async function finishPractice() {
 
     // Останавливаем запись скорости
     if (window.wpmChartModule) window.wpmChartModule.stopRecording();
+    document.body.classList.remove('practice-hot', 'speedtest-hot');
 
     var _resultOpts = { missionFirstClear: isFirstTimeCompletion };
     if (app.currentMode === 'speedtest') {
@@ -6198,11 +6175,18 @@ function _initSfxPools() {
     } catch (e) {}
 }
 
+let _lastCorrectSfxTs = 0;
 function playSound(type) {
     if (!app.soundEnabled) return;
     if (!_clickPool) _initSfxPools();
 
     try {
+        // Speed test: throttle correct SFX — Audio.play every keystroke stalls main thread
+        if (type === 'correct' && app.currentMode === 'speedtest') {
+            const now = performance.now();
+            if (now - _lastCorrectSfxTs < 45) return;
+            _lastCorrectSfxTs = now;
+        }
         if (type === 'correct' && _clickPool && _clickPool.length) {
             const sound = _clickPool[_clickIdx % _clickPool.length];
             _clickIdx++;
@@ -9737,47 +9721,58 @@ function showShop() {
         showLoginModal();
         return;
     }
-    if (app.soundEnabled && audioOpenShop) {
-        audioOpenShop.currentTime = 0;
-        audioOpenShop.play().catch(() => {});
-    }
-    hideAllScreens();
-    const shopScreen = DOM.get('shopScreen');
-    if (shopScreen) shopScreen.classList.remove('hidden');
-    toggleFooter(false); // Скрываем футер в магазине
-    
-    // Обновляем баланс в магазине
-    const shopBalance = DOM.get('shopBalance');
-    if (shopBalance) {
-        shopBalance.textContent = user.balance || 0;
-    }
-    
-    // Сбрасываем фильтры
-    currentShopLanguage = 'all';
-    currentShopCategory = 'all';
-    
-    // Подсветка кнопки «Все языки» по умолчанию
-    document.querySelectorAll('.shop-lang-btn').forEach(btn => {
-        const lang = btn.getAttribute('data-lang');
-        if (lang === 'all') {
-            btn.classList.add('border-cyan-500', 'bg-cyan-500/20');
-            btn.classList.remove('border-transparent');
-        } else {
-            btn.classList.remove('border-cyan-500', 'bg-cyan-500/20');
-            btn.classList.add('border-transparent');
+    var open = function () {
+        if (app.soundEnabled && audioOpenShop) {
+            audioOpenShop.currentTime = 0;
+            audioOpenShop.play().catch(() => {});
         }
-    });
-    
-    // Сразу показываем категории и загружаем все уроки (все языки, все категории)
-    const categoryTabs = DOM.get('shopCategoryTabs');
-    if (categoryTabs) categoryTabs.classList.remove('hidden');
-    loadShopLessons();
-    requestAnimationFrame(function checkShopLoaded() {
-        const grid = document.getElementById('shopLessonsGrid');
-        if (grid && !grid.querySelector('.shop-card-wrap') && window.shopModule) {
-            loadShopLessons();
+        hideAllScreens();
+        const shopScreen = DOM.get('shopScreen');
+        if (shopScreen) shopScreen.classList.remove('hidden');
+        toggleFooter(false); // Скрываем футер в магазине
+
+        // Обновляем баланс в магазине
+        const shopBalance = DOM.get('shopBalance');
+        if (shopBalance) {
+            shopBalance.textContent = user.balance || 0;
         }
-    });
+
+        // Сбрасываем фильтры
+        currentShopLanguage = 'all';
+        currentShopCategory = 'all';
+
+        // Подсветка кнопки «Все языки» по умолчанию
+        document.querySelectorAll('.shop-lang-btn').forEach(btn => {
+            const lang = btn.getAttribute('data-lang');
+            if (lang === 'all') {
+                btn.classList.add('border-cyan-500', 'bg-cyan-500/20');
+                btn.classList.remove('border-transparent');
+            } else {
+                btn.classList.remove('border-cyan-500', 'bg-cyan-500/20');
+                btn.classList.add('border-transparent');
+            }
+        });
+
+        // Сразу показываем категории и загружаем все уроки (все языки, все категории)
+        const categoryTabs = DOM.get('shopCategoryTabs');
+        if (categoryTabs) categoryTabs.classList.remove('hidden');
+        loadShopLessons();
+        requestAnimationFrame(function checkShopLoaded() {
+            const grid = document.getElementById('shopLessonsGrid');
+            if (grid && !grid.querySelector('.shop-card-wrap') && window.shopModule) {
+                loadShopLessons();
+            }
+        });
+    };
+    if (window.shopModule) {
+        open();
+        return;
+    }
+    if (typeof window.__zoobEnsureScripts === 'function') {
+        window.__zoobEnsureScripts(['shop']).then(open);
+        return;
+    }
+    open();
 }
 
 function showCollectibles() {
@@ -10393,3 +10388,4 @@ window.showLevelUpSequence = showLevelUpSequence;
 window.renderLevelBlock = renderLevelBlock;
 window.updateUserUI = updateUserUI;
 window.updateGuestPromisedHeader = updateGuestPromisedHeader;
+

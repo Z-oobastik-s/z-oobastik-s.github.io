@@ -1,14 +1,15 @@
 /**
- * Плавный переход на другую страницу: быстрый fade, без тяжёлой анимации (без лагов).
+ * Lightweight page fade transition (no heavy animation).
  */
-(function () {
+(() => {
     'use strict';
-    var duration = 420;
-    var overlay = null;
+
+    const DURATION_MS = 420;
+    let overlay = null;
 
     function createOverlay() {
         if (overlay) return overlay;
-        var style = document.createElement('style');
+        const style = document.createElement('style');
         style.textContent = [
             '#portal-overlay{position:fixed;inset:0;z-index:999999;pointer-events:none;overflow:hidden;}',
             '#portal-overlay .portal-fade{position:absolute;inset:0;background:#0f172a;opacity:0;',
@@ -23,13 +24,14 @@
         return overlay;
     }
 
-    window.portalTo = function (url) {
+    window.portalTo = (url) => {
         if (!url) return;
-        var el = createOverlay();
+        const el = createOverlay();
         el.classList.add('portal-active');
         el.style.pointerEvents = 'auto';
-        setTimeout(function () {
+        setTimeout(() => {
             window.location.href = url;
-        }, duration);
+        }, DURATION_MS);
     };
 })();
+

@@ -37,16 +37,36 @@ const STORAGE_KEY_USERS = 'zwebsitesimulator_users';
 const STORAGE_KEY_CURRENT_USER = 'zwebsitesimulator_current_user';
 const STORAGE_KEY_TOKEN = 'zwebsitesimulator_token';
 
+/** In-memory cache — getCurrentUser() is called very often from UI/hot paths */
+let _cachedCurrentUser = undefined; // undefined = not loaded yet; null = logged out
+let _cachedToken = undefined;
+
 function useApi() {
-    return typeof window !== 'undefined' && window.API_BASE_URL && window.API_BASE_URL.trim() !== '';
+    if (typeof window === 'undefined') return false;
+    // null = forced offline; '' = same-origin /api via nginx; 'http://...' = remote API
+    if (window.API_BASE_URL === null) return false;
+    if (window.ZOOB_FORCE_LOCAL_AUTH) return false;
+    if (window.ZOOB_API_ENABLED === true) return true;
+    return !!(window.API_BASE_URL && String(window.API_BASE_URL).trim() !== '');
 }
 
 function getToken() {
+    if (_cachedToken !== undefined) return _cachedToken;
     try {
-        return localStorage.getItem(STORAGE_KEY_TOKEN);
+        _cachedToken = localStorage.getItem(STORAGE_KEY_TOKEN);
+        return _cachedToken;
     } catch (e) {
+        _cachedToken = null;
         return null;
     }
+}
+
+function setToken(token) {
+    _cachedToken = token || null;
+    try {
+        if (token) localStorage.setItem(STORAGE_KEY_TOKEN, token);
+        else localStorage.removeItem(STORAGE_KEY_TOKEN);
+    } catch (e) {}
 }
 
 async function apiFetch(path, options = {}) {
@@ -127,15 +147,19 @@ function saveAllUsersStorage(users) {
 }
 
 function getCurrentUserFromStorage() {
+    if (_cachedCurrentUser !== undefined) return _cachedCurrentUser;
     try {
         const userJson = localStorage.getItem(STORAGE_KEY_CURRENT_USER);
-        return userJson ? JSON.parse(userJson) : null;
+        _cachedCurrentUser = userJson ? JSON.parse(userJson) : null;
+        return _cachedCurrentUser;
     } catch (e) {
+        _cachedCurrentUser = null;
         return null;
     }
 }
 
 function saveCurrentUserToStorage(user) {
+    _cachedCurrentUser = user || null;
     try {
         if (user) {
             localStorage.setItem(STORAGE_KEY_CURRENT_USER, JSON.stringify(user));
@@ -171,7 +195,7 @@ export async function registerUser(username, password, email = '') {
                 method: 'POST',
                 body: JSON.stringify({ username, password, email: email || '' })
             });
-            if (data.token) localStorage.setItem(STORAGE_KEY_TOKEN, data.token);
+            if (data.token) setToken(data.token);
             if (data.user) saveCurrentUserToStorage(data.user);
             let claimed = 0;
             if (data.user && data.user.uid) {
@@ -218,7 +242,7 @@ export async function loginUser(username, password) {
                 method: 'POST',
                 body: JSON.stringify({ username, password })
             });
-            if (data.token) localStorage.setItem(STORAGE_KEY_TOKEN, data.token);
+            if (data.token) setToken(data.token);
             if (data.user) saveCurrentUserToStorage(data.user);
             let claimed = 0;
             if (data.user && data.user.uid) {
@@ -251,7 +275,7 @@ export async function loginUser(username, password) {
 export async function logoutUser() {
     if (useApi()) {
         try {
-            localStorage.removeItem(STORAGE_KEY_TOKEN);
+            setToken(null);
             saveCurrentUserToStorage(null);
             notifyAuthStateListeners(null);
             return { success: true };
@@ -266,6 +290,7 @@ export async function logoutUser() {
 
 // --------------- Текущий пользователь ---------------
 export function getCurrentUser() {
+    // Hot path: return memory cache (no JSON.parse per call)
     return getCurrentUserFromStorage();
 }
 
@@ -505,14 +530,17 @@ if (useApi() && getToken() && !getCurrentUserFromStorage()) {
             else notifyAuthStateListeners(getCurrentUserFromStorage());
         }
     }).catch(() => {
-        localStorage.removeItem(STORAGE_KEY_TOKEN);
+        setToken(null);
     });
 }
 
 export function onAuthStateChange(callback) {
     authStateListeners.push(callback);
     const user = getCurrentUserFromStorage();
-    if (user) setTimeout(() => callback(user), 0);
+    if (user) {
+        // microtask instead of setTimeout(0) — slightly faster first paint sync
+        Promise.resolve().then(function () { callback(user); });
+    }
     return () => { authStateListeners = authStateListeners.filter(cb => cb !== callback); };
 }
 
@@ -858,5 +886,7 @@ window.authModule = {
     pullCollectibleBooster,
     pullCollectibleBoosterBatch,
     getUserBalance,
-    isLessonPurchased
+    isLessonPurchased,
+    apiFetch
 };
+

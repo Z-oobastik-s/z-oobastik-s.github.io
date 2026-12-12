@@ -1,4 +1,4 @@
-const CACHE_NAME = 'zoobastiks-v182';
+const CACHE_NAME = 'zoobastiks-v190';
 
 self.addEventListener('install', function (event) {
   self.skipWaiting();
@@ -135,3 +135,4 @@ self.addEventListener('fetch', function (event) {
     })
   );
 });
+

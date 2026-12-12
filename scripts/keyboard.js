@@ -1,6 +1,6 @@
 /**
  * Keyboard Module
- * Handles virtual keyboard rendering and highlighting
+ * Virtual keyboard: render + O(1) highlight (hot path during typing)
  */
 
 const keyboardLayouts = {
@@ -33,7 +33,6 @@ const keyboardLayouts = {
     }
 };
 
-// Finger colors for each key
 const fingerColors = {
     leftPinky: 'bg-red-500/20',
     leftRing: 'bg-orange-500/20',
@@ -47,7 +46,6 @@ const fingerColors = {
 };
 
 const keyFingerMap = {
-    // Russian layout
     'ё': 'leftPinky', '1': 'leftPinky', 'й': 'leftPinky', 'ф': 'leftPinky', 'я': 'leftPinky',
     '2': 'leftRing', 'ц': 'leftRing', 'ы': 'leftRing', 'ч': 'leftRing',
     '3': 'leftMiddle', 'у': 'leftMiddle', 'в': 'leftMiddle', 'с': 'leftMiddle',
@@ -57,11 +55,7 @@ const keyFingerMap = {
     '9': 'rightRing', 'щ': 'rightRing', 'д': 'rightRing', 'ю': 'rightRing',
     '0': 'rightPinky', '-': 'rightPinky', '=': 'rightPinky', 'з': 'rightPinky', 'х': 'rightPinky', 'ъ': 'rightPinky', 'ж': 'rightPinky', 'э': 'rightPinky', '.': 'rightPinky',
     ' ': 'thumb',
-    
-    // Ukrainian layout (similar to Russian but with і, ї, є)
     '₴': 'leftPinky', 'і': 'leftRing', 'ї': 'rightPinky', 'є': 'rightPinky',
-    
-    // English layout
     '`': 'leftPinky', 'q': 'leftPinky', 'a': 'leftPinky', 'z': 'leftPinky',
     'w': 'leftRing', 's': 'leftRing', 'x': 'leftRing',
     'e': 'leftMiddle', 'd': 'leftMiddle', 'c': 'leftMiddle',
@@ -72,24 +66,48 @@ const keyFingerMap = {
     'p': 'rightPinky', '[': 'rightPinky', ']': 'rightPinky', '\\': 'rightPinky', ';': 'rightPinky', '\'': 'rightPinky', '/': 'rightPinky'
 };
 
-// Per-container caches: WeakMap keyed by the keyboard container DOM node.
-const _keyBtnCaches = new WeakMap();
+const KEY_WIDTH = {
+    Backspace: 'w-16',
+    Tab: 'w-12',
+    Caps: 'w-16',
+    Enter: 'w-16',
+    Shift: 'w-20',
+    Space: 'w-80',
+    Ctrl: 'w-12',
+    Win: 'w-12',
+    Alt: 'w-12'
+};
 
-// Per-container highlight state (previous static/active key + active timeout).
+/** Prebuilt HTML per layout — rebuild only when layout changes */
+const _layoutHtmlCache = Object.create(null);
+let _renderedLayout = null;
+let _cachedContainer = null;
+
+const _keyBtnCaches = new WeakMap();
 const _highlightState = new WeakMap();
 
+function _getContainer() {
+    if (_cachedContainer && document.contains(_cachedContainer)) return _cachedContainer;
+    _cachedContainer = document.getElementById('keyboardContainer');
+    return _cachedContainer;
+}
+
 function _getState(container) {
-    if (!_highlightState.has(container)) {
-        _highlightState.set(container, { prevStatic: null, prevActive: null, prevActiveTimeout: null });
+    let state = _highlightState.get(container);
+    if (!state) {
+        state = { prevStatic: null, prevActive: null, prevActiveTimeout: null };
+        _highlightState.set(container, state);
     }
-    return _highlightState.get(container);
+    return state;
 }
 
 function _buildKeyCache(container) {
     const map = new Map();
-    container.querySelectorAll('[data-key]').forEach(btn => {
+    const nodes = container.querySelectorAll('[data-key]');
+    for (let i = 0; i < nodes.length; i++) {
+        const btn = nodes[i];
         map.set(btn.getAttribute('data-key'), btn);
-    });
+    }
     _keyBtnCaches.set(container, map);
     return map;
 }
@@ -98,84 +116,8 @@ function _getCache(container) {
     return _keyBtnCaches.get(container) || _buildKeyCache(container);
 }
 
-function renderKeyboard(layout = 'ru') {
-    const container = document.getElementById('keyboardContainer');
-    if (!container) return;
-    
-    const keyboard = keyboardLayouts[layout];
-    if (!keyboard) return;
-    
-    let html = '<div class="space-y-2">';
-    
-    keyboard.rows.forEach(row => {
-        html += '<div class="flex justify-center gap-1">';
-        
-        row.forEach(key => {
-            const fingerColor = fingerColors[keyFingerMap[key.toLowerCase()]] || 'bg-gray-500/20';
-            const keyWidth = getKeyWidth(key);
-            const keyClass = `key-btn ${fingerColor} ${keyWidth} h-10 rounded-lg flex items-center justify-center font-mono font-semibold text-xs hover:bg-white/30 dark:hover:bg-black/30 transition-all`;
-            
-            html += `<button class="${keyClass}" data-key="${key.toLowerCase()}">${escapeHtml(key)}</button>`;
-        });
-        
-        html += '</div>';
-    });
-    
-    html += '</div>';
-    container.innerHTML = html;
-
-    // Rebuild cache and reset state for this container after re-render.
-    _buildKeyCache(container);
-    _highlightState.set(container, { prevStatic: null, prevActive: null, prevActiveTimeout: null });
-}
-
-function getKeyWidth(key) {
-    switch(key) {
-        case 'Backspace': return 'w-16';
-        case 'Tab': return 'w-12';
-        case 'Caps': return 'w-16';
-        case 'Enter': return 'w-16';
-        case 'Shift': return 'w-20';
-        case 'Space': return 'w-80';
-        case 'Ctrl': case 'Win': case 'Alt': return 'w-12';
-        default: return 'w-10';
-    }
-}
-
-function highlightKey(char, container) {
-    if (!container) container = document.getElementById('keyboardContainer');
-    if (!container) return;
-
-    const key = (char === ' ' ? 'space' : char).toLowerCase();
-    const cache = _getCache(container);
-    const state = _getState(container);
-
-    // Cancel previous active-timeout (avoids overlapping class removal).
-    if (state.prevActiveTimeout) {
-        clearTimeout(state.prevActiveTimeout);
-        state.prevActiveTimeout = null;
-    }
-
-    // Remove active class from previous key (O(1)).
-    if (state.prevActive && state.prevActive !== key) {
-        const prev = cache.get(state.prevActive);
-        if (prev) prev.classList.remove('key-active');
-    }
-
-    // Add active class to new key (O(1)).
-    const btn = cache.get(key);
-    if (btn) {
-        btn.classList.add('key-active');
-        state.prevActive = key;
-        state.prevActiveTimeout = setTimeout(() => {
-            btn.classList.remove('key-active');
-            state.prevActive = null;
-            state.prevActiveTimeout = null;
-        }, 300);
-    }
-}
-
 function escapeHtml(text) {
+    if (window.zoobCore?.escapeHtml) return window.zoobCore.escapeHtml(text);
     return String(text)
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
@@ -183,33 +125,120 @@ function escapeHtml(text) {
         .replace(/"/g, '&quot;');
 }
 
-function highlightKeyStatic(char, container) {
-    if (!container) container = document.getElementById('keyboardContainer');
+function toKeyId(keyLabel) {
+    if (keyLabel === 'Space' || keyLabel === ' ') return 'space';
+    if (keyLabel === 'Enter' || keyLabel === '\n') return 'enter';
+    return String(keyLabel).toLowerCase();
+}
+
+function charToKeyId(char) {
+    if (char === ' ') return 'space';
+    if (char === '\n') return 'enter';
+    return String(char).toLowerCase();
+}
+
+function buildLayoutHtml(layout) {
+    if (_layoutHtmlCache[layout]) return _layoutHtmlCache[layout];
+    const keyboard = keyboardLayouts[layout];
+    if (!keyboard) return '';
+
+    let html = '<div class="space-y-2">';
+    for (let r = 0; r < keyboard.rows.length; r++) {
+        const row = keyboard.rows[r];
+        html += '<div class="flex justify-center gap-1">';
+        for (let k = 0; k < row.length; k++) {
+            const key = row[k];
+            const finger = keyFingerMap[key.toLowerCase()] || (key === 'Space' ? 'thumb' : null);
+            const fingerColor = fingerColors[finger] || 'bg-gray-500/20';
+            const keyWidth = KEY_WIDTH[key] || 'w-10';
+            // No transition-all: cheaper during rapid highlight updates
+            const keyClass = 'key-btn ' + fingerColor + ' ' + keyWidth +
+                ' h-10 rounded-lg flex items-center justify-center font-mono font-semibold text-xs';
+            html += '<button type="button" tabindex="-1" class="' + keyClass +
+                '" data-key="' + toKeyId(key) + '">' + escapeHtml(key) + '</button>';
+        }
+        html += '</div>';
+    }
+    html += '</div>';
+    _layoutHtmlCache[layout] = html;
+    return html;
+}
+
+function renderKeyboard(layout) {
+    layout = layout || 'ru';
+    const container = _getContainer();
+    if (!container) return;
+    if (!keyboardLayouts[layout]) return;
+
+    // Skip full DOM rebuild when layout unchanged
+    if (_renderedLayout === layout && container.querySelector('[data-key]')) {
+        return;
+    }
+
+    container.innerHTML = buildLayoutHtml(layout);
+    _renderedLayout = layout;
+    _buildKeyCache(container);
+    _highlightState.set(container, { prevStatic: null, prevActive: null, prevActiveTimeout: null });
+}
+
+function highlightKey(char, container) {
+    // Speed test: skip flash highlight — static target highlight is enough (less paint)
+    if (typeof app !== 'undefined' && app.currentMode === 'speedtest') return;
+
+    if (!container) container = _getContainer();
     if (!container) return;
 
-    const key = (char === ' ' ? 'space' : char).toLowerCase();
+    const key = charToKeyId(char);
     const cache = _getCache(container);
     const state = _getState(container);
 
-    // Same key as before - nothing to do (O(1) early exit).
+    if (state.prevActiveTimeout) {
+        clearTimeout(state.prevActiveTimeout);
+        state.prevActiveTimeout = null;
+    }
+
+    if (state.prevActive && state.prevActive !== key) {
+        const prev = cache.get(state.prevActive);
+        if (prev) prev.classList.remove('key-active');
+    }
+
+    const btn = cache.get(key);
+    if (btn) {
+        btn.classList.add('key-active');
+        state.prevActive = key;
+        // CSS transition handles fade — short timeout, no scale/glow stacking
+        state.prevActiveTimeout = setTimeout(function () {
+            btn.classList.remove('key-active');
+            state.prevActive = null;
+            state.prevActiveTimeout = null;
+        }, 90);
+    }
+}
+
+function highlightKeyStatic(char, container) {
+    if (!container) container = _getContainer();
+    if (!container) return;
+
+    const key = charToKeyId(char);
+    const cache = _getCache(container);
+    const state = _getState(container);
+
     if (state.prevStatic === key) return;
 
-    // Remove static class from previous key (O(1)).
     if (state.prevStatic) {
         const prev = cache.get(state.prevStatic);
         if (prev) prev.classList.remove('key-static-highlight');
     }
 
-    // Add static class to new key (O(1)).
     const btn = cache.get(key);
     if (btn) btn.classList.add('key-static-highlight');
     state.prevStatic = key;
 }
 
-// Export functions
 window.keyboardModule = {
     render: renderKeyboard,
     highlight: highlightKey,
     highlightStatic: highlightKeyStatic,
     buildCache: _buildKeyCache
 };
+

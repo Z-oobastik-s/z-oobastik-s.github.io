@@ -11,8 +11,23 @@ if (!JWT_SECRET || String(JWT_SECRET).length < 16) {
     process.exit(1);
 }
 
+const USER_SELECT = `Uid, Username, DisplayName, Email, PhotoURL, AvatarIndex, Bio, Balance,
+    CreatedAt, LastLogin, IsAdmin, Ip, Country, City,
+    PurchasedLessonsJson, CollectedCardsJson, TotalSessions, TotalTime, BestSpeed, AverageAccuracy,
+    CompletedLessonsCount, TotalErrors, RecentSessionsJson,
+    PlayerXp, StreakJson, AchievementsJson, BackgroundsJson, KeyErrorsJson, ClientStatsJson`;
+
 function generateUid() {
     return 'user_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+}
+
+function safeJson(raw, fallback) {
+    if (raw == null || raw === '') return fallback;
+    try {
+        return JSON.parse(raw);
+    } catch (e) {
+        return fallback;
+    }
 }
 
 // POST /api/auth/register
@@ -51,8 +66,8 @@ router.post('/register', async (req, res) => {
         const now = Date.now();
 
         await query(
-            `INSERT INTO Users (Uid, Username, DisplayName, PasswordHash, Email, PhotoURL, AvatarIndex, Bio, Balance, CreatedAt, LastLogin, IsAdmin, PurchasedLessonsJson, CollectedCardsJson, TotalSessions, TotalTime, BestSpeed, AverageAccuracy, CompletedLessonsCount, TotalErrors, RecentSessionsJson)
-             VALUES (@uid, @username, @displayName, @passwordHash, @email, @photoURL, 0, '', 50, @now, @now, 0, '[]', '[]', 0, 0, 0, 0, 0, 0, '[]')`,
+            `INSERT INTO Users (Uid, Username, DisplayName, PasswordHash, Email, PhotoURL, AvatarIndex, Bio, Balance, CreatedAt, LastLogin, IsAdmin, PurchasedLessonsJson, CollectedCardsJson, TotalSessions, TotalTime, BestSpeed, AverageAccuracy, CompletedLessonsCount, TotalErrors, RecentSessionsJson, PlayerXp)
+             VALUES (@uid, @username, @displayName, @passwordHash, @email, @photoURL, 0, '', 50, @now, @now, 0, '[]', '[]', 0, 0, 0, 0, 0, 0, '[]', 0)`,
             {
                 uid, username, displayName: username, passwordHash, email: email || '',
                 photoURL: 'assets/images/profile photo/profile_1.png', now
@@ -78,9 +93,7 @@ router.post('/login', async (req, res) => {
         }
 
         const result = await query(
-            `SELECT Uid, Username, DisplayName, PasswordHash, Email, PhotoURL, AvatarIndex, Bio, Balance, CreatedAt, LastLogin, IsAdmin, Ip, Country, City,
-             PurchasedLessonsJson, CollectedCardsJson, TotalSessions, TotalTime, BestSpeed, AverageAccuracy, CompletedLessonsCount, TotalErrors, RecentSessionsJson
-             FROM Users WHERE Username = @username`,
+            `SELECT Uid, PasswordHash FROM Users WHERE Username = @username`,
             { username }
         );
         if (result.recordset.length === 0) {
@@ -95,7 +108,7 @@ router.post('/login', async (req, res) => {
 
         await query(`UPDATE Users SET LastLogin = @now WHERE Uid = @uid`, { now: Date.now(), uid: row.Uid });
 
-        const user = rowToUser(row);
+        const user = await getUserById(row.Uid);
         const token = jwt.sign({ uid: row.Uid }, JWT_SECRET, { expiresIn: '30d' });
         return res.json({ success: true, user, token });
     } catch (err) {
@@ -117,6 +130,13 @@ function rowToUser(row) {
     try {
         if (row.RecentSessionsJson) sessions = JSON.parse(row.RecentSessionsJson);
     } catch (e) {}
+
+    const streak = safeJson(row.StreakJson, null);
+    const achievements = safeJson(row.AchievementsJson, null);
+    const backgrounds = safeJson(row.BackgroundsJson, null);
+    const keyErrors = safeJson(row.KeyErrorsJson, null);
+    const clientStats = safeJson(row.ClientStatsJson, null);
+
     return {
         uid: row.Uid,
         username: row.Username,
@@ -142,15 +162,30 @@ function rowToUser(row) {
             completedLessons: row.CompletedLessonsCount ?? 0,
             totalErrors: row.TotalErrors ?? 0,
             sessions
-        }
+        },
+        playerXp: row.PlayerXp != null ? Number(row.PlayerXp) || 0 : 0,
+        streak: streak && typeof streak === 'object' ? streak : { lastDate: '', count: 0 },
+        achievements: achievements && typeof achievements === 'object'
+            ? {
+                unlocked: Array.isArray(achievements.unlocked) ? achievements.unlocked : [],
+                selected: achievements.selected || null
+            }
+            : { unlocked: [], selected: null },
+        backgrounds: backgrounds && typeof backgrounds === 'object'
+            ? {
+                unlocked: Array.isArray(backgrounds.unlocked) ? backgrounds.unlocked : [],
+                selectedDark: backgrounds.selectedDark || '',
+                selectedLight: backgrounds.selectedLight || ''
+            }
+            : { unlocked: [], selectedDark: '', selectedLight: '' },
+        keyErrors: keyErrors && typeof keyErrors === 'object' ? keyErrors : {},
+        clientStats: clientStats && typeof clientStats === 'object' ? clientStats : null
     };
 }
 
 async function getUserById(uid) {
     const result = await query(
-        `SELECT Uid, Username, DisplayName, Email, PhotoURL, AvatarIndex, Bio, Balance, CreatedAt, LastLogin, IsAdmin, Ip, Country, City,
-         PurchasedLessonsJson, CollectedCardsJson, TotalSessions, TotalTime, BestSpeed, AverageAccuracy, CompletedLessonsCount, TotalErrors, RecentSessionsJson
-         FROM Users WHERE Uid = @uid`,
+        `SELECT ${USER_SELECT} FROM Users WHERE Uid = @uid`,
         { uid }
     );
     if (result.recordset.length === 0) return null;
@@ -184,3 +219,4 @@ router.get('/me', authMiddleware, async (req, res) => {
 });
 
 module.exports = { router, authMiddleware, getUserById, rowToUser };
+

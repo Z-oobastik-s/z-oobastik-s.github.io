@@ -31,6 +31,8 @@ app.use((err, req, res, next) => {
     send500(res, err, 'Unhandled error');
 });
 
-app.listen(PORT, () => {
-    console.log(`Zoobastiks API: port ${PORT}, DB: ${process.env.DB_HOST}:${process.env.DB_PORT}/${process.env.DB_DATABASE}`);
+const HOST = process.env.HOST || '127.0.0.1';
+app.listen(PORT, HOST, () => {
+    console.log(`Zoobastiks API: ${HOST}:${PORT}, DB: ${process.env.DB_HOST}:${process.env.DB_PORT}/${process.env.DB_DATABASE}`);
 });
+
